@@ -1,0 +1,67 @@
+# Fork-only image build.
+#
+# Upstream's docker-release.yml publishes only on `release: published`,
+# which never fires on a fork. This builds the patched fork so the Unraid
+# `navidrome-mcp` container has a real registry image to pull instead of a
+# hand-built `navidrome-mcp:local` that exists only in one host's image
+# cache.
+#
+# Publishes: ghcr.io/zshureih/navidrome-mcp:patched
+#
+# TEMPORARY. This exists only to carry the unanchored-URL-pattern fix
+# (Blakeem/Navidrome-MCP#32) until it merges upstream and appears in a
+# release. Once that happens, repoint the container at upstream's own
+# published image and delete this workflow along with the fork.
+name: Fork GHCR publish
+
+on:
+  push:
+    branches:
+      - "fork/**"
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    name: Build and push patched image to GHCR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # Lowercased automatically -> ghcr.io/zshureih/navidrome-mcp
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=patched
+            type=sha,format=short
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # amd64 only: the sole consumer is one x86 Unraid host, and
+          # emulating arm64 through QEMU roughly doubles build time for an
+          # image nothing pulls on that arch.
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
